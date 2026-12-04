@@ -1,0 +1,53 @@
+// A ConfidentialFungibleToken (OpenZeppelin v0.4.0-alpha.5) with a single minter.
+// Only the value operations are exported: a full surface may not fit one deploy transaction.
+pragma language_version >= 0.26.0;
+
+import CompactStandardLibrary;
+import "../node_modules/@openzeppelin/compact-contracts/token/ConfidentialFungibleToken" prefix CFT_;
+import "../node_modules/@openzeppelin/compact-contracts/crypto/ElGamal" prefix ElGamal_;
+
+export { CFT_EscrowEntry, ElGamal_Ciphertext };
+
+export {
+  CFT__balances,
+  CFT__pending,
+  CFT__encryptionKeys,
+  CFT__memos,
+  CFT__escrow,
+  CFT__creditEpochs,
+  CFT__name,
+  CFT__symbol,
+  CFT__decimals
+};
+
+// The minter's account id, persistentHash(sk) as CFT computes it.
+export sealed ledger minter: Bytes<32>;
+
+// The module's own witnesses are not visible here, so the minter proves its secret through this one.
+witness wit_MinterSK(): Bytes<32>;
+
+constructor(name_: Opaque<"string">, symbol_: Opaque<"string">, decimals_: Uint<8>, minter_: Bytes<32>) {
+  CFT_initialize(name_, symbol_, decimals_);
+  minter = disclose(minter_);
+}
+
+export circuit register(): Bytes<32> {
+  return CFT_register();
+}
+
+export circuit mint(account: Bytes<32>, value: Uint<128>): [] {
+  assert(disclose(CFT_computeAccountId(wit_MinterSK()) == minter), "CftToken: caller is not the minter");
+  CFT__mint(account, value);
+}
+
+export circuit transfer(to: Bytes<32>, value: Uint<128>): Bytes<32> {
+  return CFT_transfer(to, value);
+}
+
+export circuit sweep(): Bytes<32> {
+  return CFT_sweep();
+}
+
+export circuit clearMemos(expectedEpoch: Uint<64>): [] {
+  return CFT_clearMemos(expectedEpoch);
+}

@@ -1,0 +1,4 @@
+node_modules/
+contract/managed/
+.cft-client/
+*.mnemonic
