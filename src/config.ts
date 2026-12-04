@@ -13,20 +13,44 @@ import type { EnvironmentConfiguration } from "@midnight-ntwrk/testkit-js";
 
 export const ROOT = path.resolve(import.meta.dirname, "..");
 export const MANAGED_DIR = path.join(ROOT, "contract", "managed");
-export const STATE_DIR = path.resolve(process.env.CFT_STATE_DIR ?? path.join(ROOT, ".cft-client"));
+/** The network, from CFT_NETWORK: preview (the default) or preprod. */
+export const NETWORK = parseNetwork(process.env.CFT_NETWORK ?? "preview");
 
-export function previewEnvironment(): EnvironmentConfiguration {
-  const preview = networks.preview();
+function parseNetwork(value: string): "preview" | "preprod" {
+  if (value === "preview" || value === "preprod") return value;
+  throw new Error(`CFT_NETWORK must be preview or preprod, got ${JSON.stringify(value)}`);
+}
+
+/**
+ * Each network keeps its own state (deployments, known amounts, wallet state), so a preprod run never picks up a
+ * preview token. Preview keeps the original location.
+ */
+export const STATE_DIR = path.resolve(
+  process.env.CFT_STATE_DIR ?? (NETWORK === "preview" ? path.join(ROOT, ".cft-client") : path.join(ROOT, ".cft-client", NETWORK)),
+);
+
+/**
+ * The endpoints of NETWORK. Preprod is served only by Blockfrost, so it needs CFT_BLOCKFROST_PROJECT_ID: a project
+ * token for a Midnight preprod project. The token ends up in the URLs; testkit redacts them before logging.
+ */
+export function networkEnvironment(): EnvironmentConfiguration {
+  const network = NETWORK === "preview" ? networks.preview() : networks.preprod(blockfrostProjectId());
   return {
-    walletNetworkId: NetworkId.NetworkId.Preview,
-    networkId: preview.networkId,
-    indexer: preview.indexer.queryURL,
-    indexerWS: preview.indexer.subscriptionURL,
-    node: preview.nodeURL,
-    nodeWS: preview.nodeWsURL,
+    walletNetworkId: NETWORK === "preview" ? NetworkId.NetworkId.Preview : NetworkId.NetworkId.PreProd,
+    networkId: network.networkId,
+    indexer: network.indexer.queryURL,
+    indexerWS: network.indexer.subscriptionURL,
+    node: network.nodeURL,
+    nodeWS: network.nodeWsURL,
     proofServer: process.env.CFT_PROOF_SERVER ?? "http://127.0.0.1:6300",
     faucet: undefined,
   };
+}
+
+function blockfrostProjectId(): string {
+  const id = process.env.CFT_BLOCKFROST_PROJECT_ID?.trim();
+  if (!id) throw new Error(`set CFT_BLOCKFROST_PROJECT_ID to a Blockfrost project token for Midnight ${NETWORK}`);
+  return id;
 }
 
 /** The mnemonic from CFT_MNEMONIC_FILE or CFT_MNEMONIC; a file keeps it out of shell history. */

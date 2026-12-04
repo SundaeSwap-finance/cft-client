@@ -4,10 +4,12 @@
 
 import { parseArgs } from "node:util";
 import { deployContract, findDeployedContract } from "@midnight-ntwrk/midnight-js-contracts";
-import { indexerPublicDataProvider } from "@midnight-ntwrk/midnight-js-indexer-public-data-provider";
-import { previewEnvironment, readMnemonic, STATE_DIR, type TokenSecrets, tokenSecrets } from "./config.ts";
+import { getAllContractEvents, indexerPublicDataProvider } from "@midnight-ntwrk/midnight-js-indexer-public-data-provider";
+import type { PublicDataProvider } from "@midnight-ntwrk/midnight-js-types";
+import { networkEnvironment, readMnemonic, STATE_DIR, type TokenSecrets, tokenSecrets } from "./config.ts";
 import type { CftHoldings } from "./oz-cft/index.ts";
 import { fieldToBytes } from "./oz-cft/jubjub.ts";
+import { classifyEvent, type CommonFields, commonFieldRecords, commonFields, type Decoded, encodePayload, KIND, TOKEN_DOMAIN } from "./mip0018.ts";
 import { lastDeployment, readKnown, recordDeployment, writeKnown } from "./store.ts";
 import {
   accountIdOf,
@@ -165,7 +167,7 @@ const knownOf = (h: CftHoldings | null): Known => ({
 
 /** A wallet and the token's providers, for the commands that submit transactions. */
 async function session(secrets: TokenSecrets, mnemonic: string) {
-  const env = previewEnvironment();
+  const env = networkEnvironment();
   const wallet: Wallet = await openWallet(env, mnemonic);
   if (wallet.dust === 0n) {
     await wallet.stop();
@@ -235,8 +237,8 @@ export async function main(argv: string[]): Promise<void> {
   /** Reads the token and the caller's amounts, checked against the amounts last recorded. */
   const current = async (s: Session | undefined, address: string) => {
     const publicData = s?.providers.publicDataProvider ?? indexerPublicDataProvider({
-      queryURL: previewEnvironment().indexer,
-      subscriptionURL: previewEnvironment().indexerWS,
+      queryURL: networkEnvironment().indexer,
+      subscriptionURL: networkEnvironment().indexerWS,
     });
     const read = await readToken(publicData, address);
     const h = holdings(read, scalar, readKnown(address));
@@ -263,7 +265,7 @@ export async function main(argv: string[]): Promise<void> {
     }
 
     case "wallet": {
-      const wallet = await openWallet(previewEnvironment(), mnemonic);
+      const wallet = await openWallet(networkEnvironment(), mnemonic);
       try {
         console.log(`unshielded address  ${wallet.unshieldedAddress}`);
         console.log(`NIGHT               ${wallet.night}`);

@@ -59,6 +59,20 @@ their account id from `keys`.
 
 Each command that submits a transaction syncs the wallet first. A first sync of a preview wallet can take minutes.
 
+## Preprod
+
+Preview is the default. For preprod, set `CFT_NETWORK=preprod`. Midnight no longer hosts preprod endpoints; they
+are served by Blockfrost, so you also need a project token for a Midnight preprod project:
+
+```sh
+export CFT_NETWORK=preprod
+export CFT_BLOCKFROST_PROJECT_ID=...   # testkit redacts it from the logs
+npm run cft -- wallet
+```
+
+Each network has its own state: preprod's is in `.cft-client/preprod/` unless you set `CFT_STATE_DIR`, so
+`deploy` and the commands that use the last deployed token never mix up networks.
+
 ## Token metadata (MIP-0018)
 
 The token describes itself with [MIP-0018](https://github.com/midnight-experiments/mip-0018) on-chain token

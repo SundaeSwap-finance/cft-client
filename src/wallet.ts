@@ -174,8 +174,8 @@ export async function openWallet(env: EnvironmentConfiguration, mnemonic: string
   try {
     process.stderr.write(
       resuming
-        ? "syncing the wallet with preview from its saved state…\n"
-        : "syncing the wallet with preview from genesis (this can take a while; later runs resume from where it stops)…\n",
+        ? `syncing the wallet with ${env.networkId} from its saved state…\n`
+        : `syncing the wallet with ${env.networkId} from genesis (this can take a while; later runs resume from where it stops)…\n`,
     );
     await provider.start(false);
     const stopReporting = reportProgress(wallet);
