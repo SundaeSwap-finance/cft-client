@@ -8,6 +8,7 @@
   "scripts": {
     "compile": "compact compile +0.36.1 contract/CftToken.compact contract/managed",
     "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
     "cft": "node --disable-warning=ExperimentalWarning src/cli.ts"
   },
   "devDependencies": {

@@ -29,7 +29,7 @@ import * as Rx from "rxjs";
 import { MANAGED_DIR, STATE_DIR, type TokenSecrets } from "./config.ts";
 import { PRIVATE_STATE_ID, type PrivateState } from "./token.ts";
 
-export type CircuitId = "register" | "mint" | "transfer" | "sweep" | "clearMemos";
+export type CircuitId = "register" | "mint" | "transfer" | "sweep" | "clearMemos" | "publishMetadata";
 
 mkdirSync(path.join(STATE_DIR, "logs"), { recursive: true });
 /** Midnight.js and the wallet log here, not to the terminal. */

@@ -1,10 +1,12 @@
 // A ConfidentialFungibleToken (OpenZeppelin v0.4.0-alpha.5) with a single minter.
 // Only the value operations are exported: a full surface may not fit one deploy transaction.
+// publishMetadata emits MIP-0018 token metadata (midnight-experiments/mip-0018), minter only.
 pragma language_version >= 0.26.0;
 
 import CompactStandardLibrary;
 import "../node_modules/@openzeppelin/compact-contracts/token/ConfidentialFungibleToken" prefix CFT_;
 import "../node_modules/@openzeppelin/compact-contracts/crypto/ElGamal" prefix ElGamal_;
+import "vendor/Mip0018" prefix Mip0018_;
 
 export { CFT_EscrowEntry, ElGamal_Ciphertext };
 
@@ -35,9 +37,22 @@ export circuit register(): Bytes<32> {
   return CFT_register();
 }
 
-export circuit mint(account: Bytes<32>, value: Uint<128>): [] {
+circuit assertMinter(): [] {
   assert(disclose(CFT_computeAccountId(wit_MinterSK()) == minter), "CftToken: caller is not the minter");
+}
+
+export circuit mint(account: Bytes<32>, value: Uint<128>): [] {
+  assertMinter();
   CFT__mint(account, value);
+}
+
+// Emits one MIP-0018 TokenMetadata event (a Misc event named "mip-0018:token-metadata[v1]") with this payload.
+// The client builds the payload and checks it against the MIP's rules; the circuit does not, since Compact cannot
+// parse variable-length records. Anyone who can call this can rename or withdraw the token, hence minter only.
+// It is called when the token is first described and for rare updates such as a rename, never by mint or transfer.
+export circuit publishMetadata(payload: Bytes<256>): [] {
+  assertMinter();
+  Mip0018_emitPayload(payload);
 }
 
 export circuit transfer(to: Bytes<32>, value: Uint<128>): Bytes<32> {

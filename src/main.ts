@@ -27,7 +27,10 @@ const USAGE = `usage: npm run cft -- <command> [options]
   keys                          your token account id, and the credential UmbraDB's holdings API takes
   wallet                        sync the wallet and show its NIGHT and DUST
   deploy --name N --symbol S [--decimals D]
-                                deploy a new token, with you as its only minter
+                                deploy a new token, with you as its only minter, and publish its MIP-0018 metadata
+  metadata                      the token's MIP-0018 metadata, as a wallet or explorer reads it (no wallet needed)
+  publish-metadata [--name N] [--symbol S] [--decimals D]
+                                publish MIP-0018 metadata again (each defaults to the token's own); minter only
   balance                       your spendable and pending amounts (no wallet needed)
   register                      register your account with the token
   mint <amount> [--to <account>]
@@ -60,6 +63,80 @@ function amountOf(text: string | undefined): bigint {
 }
 
 class UsageError extends Error {}
+
+type Accepted = Extract<Decoded, { result: "accept" }>;
+
+/** The MIP-0018 payload of the token's one identity (kind 3, TOKEN_DOMAIN); a UsageError if a field breaks the MIP. */
+function metadataPayload(name: string, symbol: string, decimals: number): Uint8Array {
+  try {
+    return encodePayload(TOKEN_DOMAIN, KIND.contractToken, commonFieldRecords(name, symbol, decimals));
+  } catch (error) {
+    throw new UsageError(`MIP-0018 metadata: ${(error as Error).message}`);
+  }
+}
+
+/**
+ * The contract's MIP-0018 events in chain order, classified as a consumer does, with the identities they describe.
+ * Events of other names are ignored and rejected ones are listed but never applied.
+ */
+async function readMetadata(publicData: PublicDataProvider, address: string, transactionHash?: string) {
+  const events: { id: number; payload: Uint8Array; decoded: Decoded }[] = [];
+  for await (const e of getAllContractEvents(publicData, { contractAddress: address, types: ["Misc"], ...(transactionHash ? { transactionHash } : {}) })) {
+    if (e.eventType !== "Misc") continue;
+    const payload = Uint8Array.from(Buffer.from(e.payload, "hex"));
+    const decoded = classifyEvent(e.eventType, Buffer.from(e.name, "hex"), payload);
+    if (decoded.result !== "ignore") events.push({ id: e.id, payload, decoded });
+  }
+  const byIdentity = new Map<string, Accepted[]>();
+  for (const { decoded } of events) {
+    if (decoded.result !== "accept") continue;
+    const id = `${hex(decoded.domainSep)}:${decoded.kind}`;
+    byIdentity.set(id, [...(byIdentity.get(id) ?? []), decoded]);
+  }
+  const identities: { domainSep: string; kind: number; fields: CommonFields }[] = [];
+  for (const [id, payloads] of byIdentity) {
+    const fields = commonFields(payloads);
+    const [domainSep, kind] = id.split(":");
+    if (fields !== null) identities.push({ domainSep: domainSep!, kind: Number(kind), fields });
+  }
+  return { events, identities };
+}
+
+const KIND_NAMES: Record<number, string> = { 1: "shielded UTXO", 2: "unshielded UTXO", 3: "contract token" };
+
+function showIdentity(i: { domainSep: string; kind: number; fields: CommonFields }): void {
+  const text = Buffer.from(i.domainSep, "hex").toString("utf8").replace(/\0+$/, "");
+  const printable = /^[\x20-\x7e]+$/.test(text) ? `  ("${text}")` : "";
+  console.log(`identity   domainSep ${i.domainSep}${printable}, kind ${i.kind} (${KIND_NAMES[i.kind]})`);
+  const f = i.fields;
+  if (f.name !== undefined) console.log(`  name          ${f.name}`);
+  if (f.symbol !== undefined) console.log(`  symbol        ${f.symbol}`);
+  if (f.decimals !== undefined) console.log(`  decimals      ${f.decimals}`);
+  if (f.standards !== undefined) console.log(`  standards     ${f.standards.join(" ") || "(none)"}`);
+  if (f.image !== undefined) console.log(`  image         ${f.image}`);
+  if (f.image_sha256 !== undefined) console.log(`  image_sha256  ${f.image_sha256}`);
+  if (f.unusable.length > 0) console.log(`  unusable      ${f.unusable.join(", ")}`);
+}
+
+/** Waits for the indexer to serve the event of `txHash`, and checks it is exactly the payload that was sent. */
+async function confirmMetadata(publicData: PublicDataProvider, address: string, txHash: string, sent: Uint8Array): Promise<void> {
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const { events } = await readMetadata(publicData, address, txHash);
+    if (events.length > 0) {
+      const [{ payload, decoded: d }] = events as [(typeof events)[number]];
+      if (events.length !== 1 || d.result !== "accept") throw new Error(`the indexer serves an unexpected MIP-0018 event for ${txHash}: ${JSON.stringify(d)}`);
+      // The indexer may drop trailing zero bytes; the MIP reads them as zero.
+      const full = new Uint8Array(sent.length);
+      full.set(payload);
+      if (payload.length > sent.length || Buffer.compare(full, sent) !== 0) throw new Error(`the MIP-0018 event of ${txHash} differs from the payload sent`);
+      console.log(`MIP-0018 event confirmed in tx ${txHash}:`);
+      showIdentity({ domainSep: hex(d.domainSep), kind: d.kind, fields: commonFields([d])! });
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+  }
+  throw new Error(`the indexer has not served the MIP-0018 event of ${txHash} yet: check later with \`metadata\``);
+}
 
 function show(read: TokenRead, h: CftHoldings | null, account: string): void {
   const { name, symbol, decimals } = read.cft;
@@ -203,6 +280,8 @@ export async function main(argv: string[]): Promise<void> {
       const decimals = Number(values.decimals ?? "0");
       if (name === undefined || symbol === undefined) throw new UsageError("deploy needs --name and --symbol");
       if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18) throw new UsageError("--decimals is 0 to 18");
+      // Checked before anything is spent: a token whose name the MIP refuses could not describe itself.
+      const payload = metadataPayload(name, symbol, decimals);
       await withSession(async (s) => {
         process.stderr.write("proving and submitting the deployment…\n");
         const deployed = await deployContract(s.providers, {
@@ -216,6 +295,44 @@ export async function main(argv: string[]): Promise<void> {
         console.log(`deployed ${name} (${symbol}) at ${deployed.contractAddress}`);
         console.log(`tx ${pub.txHash} in block ${pub.blockHeight}; minter ${me}`);
         console.log(`its maintenance key is in ${STATE_DIR}/private-state: keep it to upgrade the contract`);
+        // A constructor cannot emit, so the metadata goes out in a second transaction (MIP-0018 "Publishing").
+        process.stderr.write("proving and submitting publishMetadata…\n");
+        try {
+          const published = await deployed.callTx.publishMetadata(payload);
+          report("published MIP-0018 metadata", published);
+          await confirmMetadata(s.providers.publicDataProvider, deployed.contractAddress, published.public.txHash, payload);
+        } catch (error) {
+          throw new Error(`the token is deployed, but its metadata was not published: run \`publish-metadata\`\n${(error as Error).message}`);
+        }
+      });
+      return;
+    }
+
+    case "metadata": {
+      const address = contract();
+      const publicData = indexerPublicDataProvider({ queryURL: networkEnvironment().indexer, subscriptionURL: networkEnvironment().indexerWS });
+      const { events, identities } = await readMetadata(publicData, address);
+      const rejected = events.filter((e) => e.decoded.result === "reject");
+      console.log(`contract   ${address}`);
+      console.log(`events     ${events.length} MIP-0018 event${events.length === 1 ? "" : "s"}${rejected.length ? `, ${rejected.length} rejected` : ""}`);
+      for (const e of rejected) if (e.decoded.result === "reject") console.log(`  rejected event ${e.id}: ${e.decoded.reason} at byte ${e.decoded.offset}`);
+      if (identities.length === 0) console.log("no token metadata: run `publish-metadata`");
+      for (const i of identities) showIdentity(i);
+      return;
+    }
+
+    case "publish-metadata": {
+      const address = contract();
+      await withSession(async (s) => {
+        const { read } = await current(s, address);
+        if (hex(read.ledger.minter) !== me) throw new UsageError(`only the minter ${hex(read.ledger.minter)} may publish metadata`);
+        const decimals = values.decimals === undefined ? read.cft.decimals : Number(values.decimals);
+        const payload = metadataPayload(values.name ?? read.cft.name, values.symbol ?? read.cft.symbol, decimals);
+        const found = await s.find(address);
+        process.stderr.write("proving and submitting publishMetadata…\n");
+        const published = await found.callTx.publishMetadata(payload);
+        report("published MIP-0018 metadata", published);
+        await confirmMetadata(s.providers.publicDataProvider, address, published.public.txHash, payload);
       });
       return;
     }

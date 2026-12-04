@@ -5,7 +5,7 @@ A command-line client for a confidential token on Midnight preview. The token is
 The client deploys the token, then registers accounts, mints, transfers, sweeps and reads balances, from a funded
 preview wallet's mnemonic.
 
-The wrapper exports only `register`, `mint`, `transfer`, `sweep` and `clearMemos`. A deploy carries every circuit, and
+The wrapper exports only `register`, `mint`, `transfer`, `sweep`, `clearMemos` and `publishMetadata`. A deploy carries every circuit, and
 OpenZeppelin warns that the full surface may not fit one transaction. `mint` is limited to one minter account, fixed
 when the token is deployed: the deployer's.
 
@@ -19,9 +19,12 @@ You need Node 24 or later, Compact compiler 0.36.1 and Docker (for the proof ser
 ```sh
 compact update --no-set-default 0.36.1
 npm install
-npm run compile        # contract/managed/: the JS contract, ZK IR and proving keys (about 30 s, 180 MB)
+npm run compile        # contract/managed/: the JS contract, ZK IR and proving keys (about 8 min, 350 MB)
 docker run -d --name proof-server -p 6300:6300 midnightntwrk/proof-server:9.0.2 midnight-proof-server -v
 ```
+
+Most of the compile time and size is `publishMetadata`'s proving key. Its 256-byte payload is a runtime argument, and
+a fully runtime event needs a large circuit (see [Token metadata](#token-metadata-mip-0018)).
 
 The versions are pinned together. Compiler 0.36.1 emits code for compact-runtime 0.21.0, which is what Midnight.js
 5.0.1 and ledger-v9 1.0.2 use. Proof server 9.0.2 belongs to the same ledger.
@@ -40,7 +43,8 @@ Midnight's wallet SDK does.
 
 ```sh
 npm run cft -- wallet                                   # sync, show NIGHT and DUST
-npm run cft -- deploy --name "Test Dollar" --symbol TUSD --decimals 2
+npm run cft -- deploy --name "Test Dollar" --symbol TUSD --decimals 2   # also publishes its MIP-0018 metadata
+npm run cft -- metadata                                 # the token's metadata, as wallets read it
 npm run cft -- register
 npm run cft -- mint 100000                              # to yourself; or --to <account id>
 npm run cft -- sweep                                    # credits land as pending; this makes them spendable
@@ -54,6 +58,22 @@ Amounts are in the token's smallest unit. A recipient must register before you c
 their account id from `keys`.
 
 Each command that submits a transaction syncs the wallet first. A first sync of a preview wallet can take minutes.
+
+## Token metadata (MIP-0018)
+
+The token describes itself with [MIP-0018](https://github.com/midnight-experiments/mip-0018) on-chain token
+metadata: one `Misc` event named `mip-0018:token-metadata[v1]`. It's a contract token (kind 3), and its `domainSep`
+is `pad(32, "cft-client:token")`. `deploy` publishes `name`, `symbol` and `decimals` straight after the deployment,
+since a constructor cannot emit. Mints and transfers never emit metadata.
+
+`publishMetadata(payload)` is minter only, and emits the 256-byte payload it is given. The circuit cannot check the
+payload, so the client builds it ([`src/mip0018.ts`](src/mip0018.ts)) and refuses any payload a consumer would
+reject. Name and symbol must be 1–64 and 1–12 characters. `npm test` checks the codec against the MIP's 41 normative
+payload vectors ([`test/vectors/mip-0018/`](test/vectors/mip-0018/README.md)).
+
+`publish-metadata` publishes again, for example after a failed publish or to rename: `--name`, `--symbol` and
+`--decimals` default to the token's own values. Anyone holding the minter key can rename the token this way.
+`metadata` reads the events back as a consumer does, needs no wallet, and lists any rejected event.
 
 ## Keys and what is kept
 
