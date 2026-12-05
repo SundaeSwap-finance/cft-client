@@ -141,6 +141,9 @@ async function buildWallet(env: EnvironmentConfiguration, mnemonic: string, dir:
     relayURL: new URL(env.nodeWS),
     txHistoryStorage: new InMemoryTransactionHistoryStorage(WalletEntrySchema, mergeWalletEntries),
     costParameters: { feeBlocksMargin: 5 },
+    // Sync is CPU-bound and pays a fixed cost per batch, so take far more than the SDK's default of 10 events at a
+    // time, with no pause between batches. CFT_SYNC_BATCH overrides the size.
+    batchUpdates: { size: Number(process.env.CFT_SYNC_BATCH ?? 1000), timeout: 100, spacing: 0 },
   };
   // Start dust at the ledger-v9 fork, where the chain re-emitted every dust holding, rather than replaying all of
   // ledger-v8's dust history: much faster, at the cost of the wallet's dust transaction history from before the fork.
