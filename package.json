@@ -1,6 +1,7 @@
 {
   "name": "cft-client",
   "private": true,
+  "license": "Apache-2.0 OR MIT",
   "type": "module",
   "engines": {
     "node": ">=24"
