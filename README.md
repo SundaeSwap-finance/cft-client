@@ -129,3 +129,10 @@ that record, a balance past the search could no longer be spent.
 
 `keys` prints a credential for UmbraDB's `holdings-oz-cft` source. Add the token to that module's `contracts` and
 open a session with the credential. `fieldOffset` is 0 for this wrapper.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT), at your option.
+
+`contract/vendor/Mip0018.compact` and `test/vectors/mip-0018/` are copied from
+[midnight-experiments/mip-0018](https://github.com/midnight-experiments/mip-0018) and stay under Apache-2.0 only.
